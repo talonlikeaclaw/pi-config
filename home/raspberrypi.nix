@@ -24,6 +24,15 @@
 
   programs.home-manager.enable = true;
 
+  # Non-login shells (`ssh host cmd`, agents, herdr-core) do not read
+  # /etc/profile, so their PATH lacks the Nix profiles. Put them in the
+  # home-manager session vars that ~/.zshenv always sources.
+  home.sessionPath = [
+    "$HOME/.local/bin"
+    "$HOME/.nix-profile/bin"
+    "/nix/var/nix/profiles/default/bin"
+  ];
+
   home.packages = with pkgs; [
     bat
     cargo
