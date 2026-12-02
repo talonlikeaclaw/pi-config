@@ -5,7 +5,7 @@ Standalone home-manager flake for the `raspberrypi` host (Debian 12 aarch64). No
 ## Commands
 
 - **Apply:** `nh home switch . -c talon@raspberrypi`
-- **Test:** `nh home test . -c talon@raspberrypi`
+- **Build:** `nh home build . -c talon@raspberrypi` (nh 4.x has no `home test`)
 - **Validate:** `nix flake check` — must pass before committing
 - **Update dotfiles pin:** `nix flake update dotfiles`
 
@@ -29,3 +29,5 @@ Standalone home-manager flake for the `raspberrypi` host (Debian 12 aarch64). No
 - `neovim` is installed plain — no `programs.neovim`, no LSP/formatter set, no config links
 - No `opencode`: omp is the agent here. omp reads skills from `~/.omp/agent/skill-sources/*` and `~/.omp/agent/manual-skills` (declared in its own `config.yml`), independent of opencode
 - Skill repos are separate `flake = false` inputs, not `dotfiles` submodules — a gitlink is an empty directory in a flake input. `home/omp.nix` assembles them with `pkgs.linkFarm`; bump with `nix flake update skill-<name>`
+- omp's `config.yml` cannot be a store symlink (omp rewrites it atomically), so `home/omp.nix` seeds it on first install and then re-applies, on every switch, every key the dotfiles `config.yml` declares and omp's schema accepts; `setupVersion` is omp's own migration marker and is never synced. `models.yml` / `mcp.json` are linked read-only when dotfiles has them
+- omp's version + release hash live in `home/omp.nix`; bump both together from the `omp-linux-arm64` GitHub release

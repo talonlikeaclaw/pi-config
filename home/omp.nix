@@ -1,7 +1,7 @@
 { dotfiles, lib, pkgs, ... }@args:
 
 let
-  version = "18.18.1";
+  version = "18.20.0";
 
   # Each skill repository is a separate flake input, linked at the path that
   # omp's config.yml expects under ~/.omp/agent/skill-sources/<name>. The link
@@ -18,13 +18,19 @@ let
     impeccable = args.skill-impeccable;
   };
 
+  # The dotfiles config as compact JSON, so the activation script can resolve
+  # any schema key ("theme.dark", "modelRoles", …) without a YAML parser.
+  declaredConfig = pkgs.runCommand "omp-dotfiles-config.json" { nativeBuildInputs = [ pkgs.yq-go ]; } ''
+    yq -o=json '.' ${dotfiles}/omp/.omp/agent/config.yml > $out
+  '';
+
   omp = pkgs.stdenvNoCC.mkDerivation {
     pname = "omp";
     inherit version;
 
     src = pkgs.fetchurl {
       url = "https://github.com/can1357/oh-my-pi/releases/download/v${version}/omp-linux-arm64";
-      hash = "sha256-O9dpn+fqY6jrFPJykNnTxqVuVTiL72xWDLE52AkzBSg=";
+      hash = "sha256-i14ZfbfFi366v4PG8DWX+JuuOnZqhMZIGzqUKhJfXiI=";
     };
 
     dontUnpack = true;
@@ -39,6 +45,12 @@ in
 
   home.file = lib.optionalAttrs (builtins.pathExists "${dotfiles}/omp/.omp/agent/mcp.json") {
     ".omp/agent/mcp.json".source = "${dotfiles}/omp/.omp/agent/mcp.json";
+  }
+  // lib.optionalAttrs (builtins.pathExists "${dotfiles}/omp/.omp/agent/models.yml") {
+    # Provider/model map. omp reads it at startup and writes its catalog to
+    # models.db, so a read-only store link is safe; config.yml's modelRoles
+    # reference providers defined here.
+    ".omp/agent/models.yml".source = "${dotfiles}/omp/.omp/agent/models.yml";
   }
   // {
     # config.yml declares these as skills.customDirectories; without the links
@@ -56,10 +68,10 @@ in
 
   # OMP writes preferences atomically; a Home Manager source link points into
   # /nix/store and therefore cannot serve as its live configuration file. The
-  # copy below only seeds a fresh install, since omp rewrites the file afterwards
-  # (setupVersion, model roles, theme). The skills block is re-applied on every
-  # switch instead: omp reads customDirectories only from the live file, so an
-  # omp-written config without it loads zero skills on this host.
+  # copy below seeds a fresh install; on every switch each key the dotfiles
+  # config declares is re-applied to the live file, so dotfiles stays
+  # authoritative even though omp rewrites its own file at runtime.
+  # setupVersion is omp's migration marker and is never copied back.
   home.activation.installOmpConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     config="$HOME/.omp/agent/config.yml"
 
@@ -73,12 +85,14 @@ in
       chmod u+w "$config"
     fi
 
-    dotfilesConfig=$(mktemp -d)
-    cp "${dotfiles}/omp/.omp/agent/config.yml" "$dotfilesConfig/config.yml"
-    for key in $(PI_CODING_AGENT_DIR="$dotfilesConfig" ${omp}/bin/omp config list --json --scope=global | ${pkgs.jq}/bin/jq -r 'keys[] | select(startswith("skills."))'); do
-      value=$(PI_CODING_AGENT_DIR="$dotfilesConfig" ${omp}/bin/omp config get "$key" --json | ${pkgs.jq}/bin/jq -c '.value')
-      ${omp}/bin/omp config set "$key" "$value"
+    for key in $(${omp}/bin/omp config list --json | ${pkgs.jq}/bin/jq -r 'keys[]'); do
+      case "$key" in
+        setupVersion) continue ;;
+      esac
+      value=$(${pkgs.jq}/bin/jq -c --arg k "$key" '(try getpath($k | split(".")) catch null) | select(. != null)' "${declaredConfig}")
+      if [ -n "$value" ]; then
+        ${omp}/bin/omp config set "$key" -- "$value" >/dev/null
+      fi
     done
-    rm -rf "$dotfilesConfig"
   '';
 }
